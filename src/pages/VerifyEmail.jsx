@@ -1,36 +1,100 @@
 import { useState, useEffect, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { useNavigate, useLocation, Link } from "react-router-dom";
-import { verifyEmail, resendOTP, clearAuthError, clearAuthSuccess } from "../redux/slices/authSlice";
+import {
+  verifyEmail,
+  resendOTP,
+  setPendingEmail,
+  clearAuthError,
+  clearAuthSuccess,
+} from "../redux/slices/authSlice";
 import { toast } from "sonner";
+
+const COOLDOWN_SECONDS = 45;
+const COOLDOWN_STORAGE_KEY = "campusconnect_otp_cooldown_until";
+
+const readRemainingCooldown = (targetEmail) => {
+  if (!targetEmail) return 0;
+  try {
+    const raw = localStorage.getItem(COOLDOWN_STORAGE_KEY);
+    if (!raw) return COOLDOWN_SECONDS;
+    const parsed = JSON.parse(raw);
+    if (parsed.email !== targetEmail) return COOLDOWN_SECONDS;
+    const remaining = Math.ceil((parsed.expiresAt - Date.now()) / 1000);
+    return remaining > 0 ? remaining : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const persistCooldownDeadline = (targetEmail, seconds) => {
+  if (!targetEmail) return;
+  try {
+    localStorage.setItem(
+      COOLDOWN_STORAGE_KEY,
+      JSON.stringify({
+        email: targetEmail,
+        expiresAt: Date.now() + seconds * 1000,
+      })
+    );
+  } catch {
+    // Ignore storage errors
+  }
+};
 
 function VerifyEmail() {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const location = useLocation();
 
-  const { loading, error, successMessage, pendingEmail, token } = useSelector((state) => state.auth);
+  const { loading, error, successMessage, pendingEmail, token } = useSelector(
+    (state) => state.auth
+  );
 
-  const email = (location.state?.email || pendingEmail || "").trim();
+  const initialEmail = (location.state?.email || pendingEmail || "")
+    .trim()
+    .toLowerCase();
+
+  const [emailInput, setEmailInput] = useState(initialEmail);
+  const email = (initialEmail || emailInput).trim().toLowerCase();
 
   const [otp, setOtp] = useState(["", "", "", "", "", ""]);
-  const [cooldown, setCooldown] = useState(60);
+  const [cooldown, setCooldown] = useState(() => {
+    if (!initialEmail) return 0;
+    const existing = readRemainingCooldown(initialEmail);
+    if (existing === COOLDOWN_SECONDS && !localStorage.getItem(COOLDOWN_STORAGE_KEY)) {
+      persistCooldownDeadline(initialEmail, COOLDOWN_SECONDS);
+    }
+    return existing;
+  });
   const [localError, setLocalError] = useState("");
   const inputRefs = useRef([]);
+  const submittingRef = useRef(false);
 
   useEffect(() => {
     dispatch(clearAuthError());
     dispatch(clearAuthSuccess());
   }, [dispatch]);
 
-  // 60-second Cooldown Timer
+  // Persist initial cooldown when arriving right after registration
   useEffect(() => {
-    let timer;
-    if (cooldown > 0) {
-      timer = setInterval(() => {
-        setCooldown((prev) => prev - 1);
-      }, 1000);
+    if (initialEmail) {
+      const raw = localStorage.getItem(COOLDOWN_STORAGE_KEY);
+      if (!raw) {
+        persistCooldownDeadline(initialEmail, COOLDOWN_SECONDS);
+        setCooldown(COOLDOWN_SECONDS);
+      } else {
+        setCooldown(readRemainingCooldown(initialEmail));
+      }
     }
+  }, [initialEmail]);
+
+  // Cooldown countdown timer
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const timer = setInterval(() => {
+      setCooldown((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
     return () => clearInterval(timer);
   }, [cooldown]);
 
@@ -41,20 +105,20 @@ function VerifyEmail() {
     }
   }, [token, navigate]);
 
-  // Focus the first input on initial mount
+  // Focus the first OTP input on initial mount when email is present
   useEffect(() => {
-    if (inputRefs.current[0]) {
+    if (email && inputRefs.current[0]) {
       inputRefs.current[0].focus();
     }
-  }, []);
+  }, [email]);
 
-  // Handle individual digit input
   const handleDigitChange = (value, index) => {
-    // Only accept numeric digit
+    if (loading || submittingRef.current) return;
+
     const cleaned = value.replace(/\D/g, "");
     if (!cleaned && value !== "") return;
 
-    const char = cleaned.slice(-1); // Take latest typed digit
+    const char = cleaned.slice(-1);
     const newOtp = [...otp];
     newOtp[index] = char;
     setOtp(newOtp);
@@ -73,7 +137,6 @@ function VerifyEmail() {
     }
   };
 
-  // Handle key navigation (Backspace, ArrowLeft, ArrowRight)
   const handleKeyDown = (e, index) => {
     if (e.key === "Backspace") {
       if (otp[index] === "" && index > 0 && inputRefs.current[index - 1]) {
@@ -92,9 +155,10 @@ function VerifyEmail() {
     }
   };
 
-  // Full Paste Support: Handles pasting 6-digit code anywhere
   const handlePaste = (e) => {
     e.preventDefault();
+    if (loading || submittingRef.current) return;
+
     const pastedData = e.clipboardData.getData("text");
     const digitsOnly = pastedData.replace(/\D/g, "").slice(0, 6);
 
@@ -107,22 +171,23 @@ function VerifyEmail() {
     setOtp(newOtp);
     setLocalError("");
 
-    // Focus the box after the last pasted digit
     const nextIndex = Math.min(digitsOnly.length, 5);
     inputRefs.current[nextIndex]?.focus();
 
-    // Auto-submit if complete 6-digit code was pasted
     if (digitsOnly.length === 6) {
       submitVerification(digitsOnly);
     }
   };
 
   const submitVerification = async (codeToVerify) => {
-    const finalOtp = codeToVerify || otp.join("");
+    if (loading || submittingRef.current) return;
 
-    if (!email) {
-      setLocalError("Email address missing. Please return to login or registration.");
-      toast.error("Email address missing.");
+    const finalOtp = codeToVerify || otp.join("");
+    const cleanEmail = email.trim().toLowerCase();
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setLocalError("Please enter a valid registered email address.");
+      toast.error("Valid email address is required.");
       return;
     }
 
@@ -131,17 +196,27 @@ function VerifyEmail() {
       return;
     }
 
-    const result = await dispatch(verifyEmail({ email, otp: finalOtp }));
+    submittingRef.current = true;
+    try {
+      dispatch(setPendingEmail(cleanEmail));
+      const result = await dispatch(verifyEmail({ email: cleanEmail, otp: finalOtp }));
 
-    if (verifyEmail.fulfilled.match(result)) {
-      toast.success("Email verified successfully! Welcome to CampusConnect.");
-      setTimeout(() => {
-        navigate("/dashboard");
-      }, 1000);
-    } else {
-      const errMsg = result.payload || "Verification failed. Please check the code and try again.";
-      setLocalError(errMsg);
-      toast.error(errMsg);
+      if (verifyEmail.fulfilled.match(result)) {
+        localStorage.removeItem(COOLDOWN_STORAGE_KEY);
+        toast.success("Email verified successfully! Welcome to EduFlow.");
+        setTimeout(() => {
+          navigate("/dashboard");
+        }, 1000);
+      } else {
+        const errMsg =
+          result.payload || "Verification failed. Please check the code and try again.";
+        setLocalError(errMsg);
+        toast.error(errMsg);
+        inputRefs.current[0]?.focus();
+        inputRefs.current[0]?.select();
+      }
+    } finally {
+      submittingRef.current = false;
     }
   };
 
@@ -151,18 +226,37 @@ function VerifyEmail() {
   };
 
   const handleResend = async () => {
-    if (cooldown > 0 || !email || loading) return;
+    const cleanEmail = email.trim().toLowerCase();
+    if (cooldown > 0 || loading || submittingRef.current) return;
+
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setLocalError("Please enter your registered email address first.");
+      toast.error("Please enter a valid email address.");
+      return;
+    }
 
     setLocalError("");
-    const result = await dispatch(resendOTP({ email }));
+    dispatch(setPendingEmail(cleanEmail));
+    const result = await dispatch(resendOTP({ email: cleanEmail }));
 
     if (resendOTP.fulfilled.match(result)) {
-      setCooldown(60);
+      persistCooldownDeadline(cleanEmail, COOLDOWN_SECONDS);
+      setCooldown(COOLDOWN_SECONDS);
       setOtp(["", "", "", "", "", ""]);
       inputRefs.current[0]?.focus();
       toast.success("A new 6-digit verification code was sent to your email!");
     } else {
       const errMsg = result.payload || "Unable to resend verification code.";
+      // Sync countdown with backend 429 cooldown message if present
+      const match =
+        typeof errMsg === "string" && errMsg.match(/wait\s+(\d+)\s+second/i);
+      if (match) {
+        const remaining = parseInt(match[1], 10);
+        if (!Number.isNaN(remaining) && remaining > 0) {
+          persistCooldownDeadline(cleanEmail, remaining);
+          setCooldown(remaining);
+        }
+      }
       setLocalError(errMsg);
       toast.error(errMsg);
     }
@@ -185,7 +279,7 @@ function VerifyEmail() {
           We've sent a 6-digit verification code to:
           <br />
           <strong style={{ color: "#2563eb", wordBreak: "break-all" }}>
-            {email || "your email address"}
+            {email || "your registered email address"}
           </strong>
         </p>
 
@@ -226,6 +320,25 @@ function VerifyEmail() {
         )}
 
         <form onSubmit={handleSubmit}>
+          {/* Fallback email input when page is opened without pendingEmail */}
+          {!initialEmail && (
+            <div className="auth-field" style={{ marginBottom: "12px" }}>
+              <label htmlFor="verify-email-input">Registered Email Address</label>
+              <input
+                id="verify-email-input"
+                type="email"
+                placeholder="Enter your registered email"
+                value={emailInput}
+                onChange={(e) => {
+                  setEmailInput(e.target.value);
+                  setLocalError("");
+                }}
+                autoComplete="email"
+                required
+              />
+            </div>
+          )}
+
           {/* Responsive 6-Digit OTP Inputs */}
           <div
             style={{
@@ -250,6 +363,7 @@ function VerifyEmail() {
                 onKeyDown={(e) => handleKeyDown(e, index)}
                 onPaste={handlePaste}
                 onFocus={(e) => e.target.select()}
+                disabled={loading}
                 style={{
                   width: "clamp(38px, 12vw, 52px)",
                   height: "clamp(48px, 14vw, 60px)",
@@ -271,14 +385,21 @@ function VerifyEmail() {
           <button
             type="submit"
             className="auth-submit"
-            disabled={loading || otp.join("").length !== 6}
+            disabled={loading || otp.join("").length !== 6 || !email}
           >
             {loading ? "Verifying Code..." : "Verify Code & Activate"}
           </button>
         </form>
 
         {/* Resend Cooldown Section */}
-        <div style={{ marginTop: "24px", textAlign: "center", fontSize: "14px", color: "#64748b" }}>
+        <div
+          style={{
+            marginTop: "24px",
+            textAlign: "center",
+            fontSize: "14px",
+            color: "#64748b",
+          }}
+        >
           Didn't receive the email code?{" "}
           <button
             type="button"
@@ -287,9 +408,9 @@ function VerifyEmail() {
             style={{
               background: "none",
               border: "none",
-              color: cooldown > 0 ? "#94a3b8" : "#2563eb",
+              color: cooldown > 0 || !email ? "#94a3b8" : "#2563eb",
               fontWeight: "600",
-              cursor: cooldown > 0 || loading ? "not-allowed" : "pointer",
+              cursor: cooldown > 0 || loading || !email ? "not-allowed" : "pointer",
               padding: "4px 8px",
               borderRadius: "4px",
               transition: "all 0.2s ease",

@@ -1,15 +1,28 @@
 import dotenv from "dotenv";
 import crypto from "crypto";
-import bcrypt from "bcryptjs";
+import mongoose from "mongoose";
 import connectDB from "../config/db.js";
 import User from "../models/User.js";
-import { registerUser, verifyEmail, loginUser, verifyResetOTP, resetPassword } from "../controllers/authController.js";
+import { hashOTP } from "../utils/generateOTP.js";
+import { resetResendClient } from "../config/resend.js";
+import {
+  registerUser,
+  verifyEmail,
+  loginUser,
+  verifyResetOTP,
+  resetPassword,
+} from "../controllers/authController.js";
 import { getStudents, createStudent, deleteStudent } from "../controllers/studentController.js";
-import mongoose from "mongoose";
 
 dotenv.config();
 
-// Helper mock req/res
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.includes("your_")) {
+  process.env.JWT_SECRET = crypto.randomBytes(32).toString("hex");
+}
+if (!process.env.OTP_HMAC_SECRET || process.env.OTP_HMAC_SECRET.includes("your_")) {
+  process.env.OTP_HMAC_SECRET = crypto.randomBytes(32).toString("hex");
+}
+
 const createMockReqRes = (body = {}, headers = {}, params = {}) => {
   const req = { body, headers, params };
   let responseData = null;
@@ -40,12 +53,31 @@ const runTests = async () => {
 
   await connectDB();
 
+  const originalFetch = globalThis.fetch;
+  let lastExtractedOtp = null;
+
+  process.env.RESEND_API_KEY = "re_test_mock_key_12345678901234567890";
+  process.env.RESEND_FROM_EMAIL = "EduFlow <noreply@verified-test.edu>";
+  resetResendClient();
+
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).includes("api.resend.com/emails")) {
+      const payload = JSON.parse(options.body || "{}");
+      const match = String(payload.text || "").match(/\b(\d{6})\b/);
+      lastExtractedOtp = match ? match[1] : null;
+      return new Response(JSON.stringify({ id: `mock_full_flow_${Date.now()}` }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return originalFetch(url, options);
+  };
+
   const testEmail = `test.user.${Date.now()}@example.com`;
   const testPassword = "Password123!";
   const newPassword = "NewSecurePassword456!";
 
-  // 1. REGISTER USER
-  console.log("1. Testing Registration Endpoint & Resend Delivery...");
+  console.log("1. Testing Registration Endpoint & Resend Mock Delivery...");
   const reg = createMockReqRes({
     name: "Test Engineer",
     email: testEmail,
@@ -54,58 +86,30 @@ const runTests = async () => {
   });
   await registerUser(reg.req, reg.res, nextErr);
   const regRes = reg.getResult();
+  if (regRes.status !== 201 || !lastExtractedOtp) {
+    throw new Error("Registration failed or OTP not dispatched");
+  }
   console.log("Register Result Message:", regRes.data.message, "| HTTP Status:", regRes.status);
 
-  // If email was rejected by Resend sandbox because of unverified dummy domain (example.com),
-  // create the test user record manually to continue testing full OTP lifecycle
-  let dbUser = await User.findOne({ email: testEmail });
-  if (!dbUser) {
-    const hashedPassword = await bcrypt.hash(testPassword, 10);
-    const testOTP = "123456";
-    dbUser = await User.create({
-      name: "Test Engineer",
-      email: testEmail,
-      password: hashedPassword,
-      role: "student",
-      isVerified: false,
-      verificationOTP: {
-        otpHash: crypto.createHash("sha256").update(testOTP).digest("hex"),
-        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
-        attempts: 0,
-      },
-      lastOtpSentAt: new Date(),
-    });
-  }
-
-  console.log("User record ready in DB, isVerified:", dbUser.isVerified);
-
-  // 2. VERIFY EMAIL WITH OTP
   console.log("\n2. Testing Email OTP Verification...");
-  // Test invalid OTP first
   const invVer = createMockReqRes({ email: testEmail, otp: "000000" });
   await verifyEmail(invVer.req, invVer.res, nextErr);
   console.log("Invalid OTP Test (Expect Fail):", invVer.getResult().data.message);
 
-  // Test with valid OTP
-  const testOTP = "123456";
-  dbUser.verificationOTP.otpHash = crypto.createHash("sha256").update(testOTP).digest("hex");
-  dbUser.verificationOTP.expiresAt = new Date(Date.now() + 10 * 60 * 1000);
-  await dbUser.save();
-
-  const ver = createMockReqRes({ email: testEmail, otp: testOTP });
+  const ver = createMockReqRes({ email: testEmail, otp: lastExtractedOtp });
   await verifyEmail(ver.req, ver.res, nextErr);
   const verRes = ver.getResult();
-  console.log("Verify OTP Result:", verRes.data.message, "| Success:", verRes.data.success);
-  console.log("JWT Token generated successfully:", !!verRes.data.data?.token);
+  if (!verRes.data.success || !verRes.data.data?.token) {
+    throw new Error("OTP verification failed");
+  }
+  console.log("Verify OTP Result:", verRes.data.message, "| Token issued:", !!verRes.data.data?.token);
 
-  // 3. LOGIN USER
   console.log("\n3. Testing Login...");
   const log = createMockReqRes({ email: testEmail, password: testPassword });
   await loginUser(log.req, log.res, nextErr);
   const logRes = log.getResult();
   console.log("Login Result:", logRes.data.message, "| User Role:", logRes.data.data.user.role);
 
-  // 4. STUDENT CRUD
   console.log("\n4. Testing Student CRUD Operations...");
   const createStud = createMockReqRes({
     name: "John Doe Student",
@@ -116,7 +120,6 @@ const runTests = async () => {
   });
   await createStudent(createStud.req, createStud.res, nextErr);
   const studRes = createStud.getResult();
-  console.log("Create Student Result:", studRes.data.message, "| RollNo:", studRes.data.data.rollNo);
   const createdStudentId = studRes.data.data._id;
 
   const getStuds = createMockReqRes();
@@ -127,11 +130,11 @@ const runTests = async () => {
   await deleteStudent(delStud.req, delStud.res, nextErr);
   console.log("Delete Student Result:", delStud.getResult().data.message);
 
-  // 5. FORGOT & RESET PASSWORD
   console.log("\n5. Testing Forgot & Reset Password Flow...");
+  const dbUser = await User.findOne({ email: testEmail });
   const resetOTP = "654321";
   dbUser.resetOTP = {
-    otpHash: crypto.createHash("sha256").update(resetOTP).digest("hex"),
+    otpHash: hashOTP(resetOTP, { email: testEmail, purpose: "reset" }),
     expiresAt: new Date(Date.now() + 10 * 60 * 1000),
     attempts: 0,
   };
@@ -145,15 +148,14 @@ const runTests = async () => {
   await resetPassword(doReset.req, doReset.res, nextErr);
   console.log("Reset Password Result:", doReset.getResult().data.message);
 
-  // 6. LOGIN WITH NEW PASSWORD
   console.log("\n6. Testing Login with New Password...");
   const newLog = createMockReqRes({ email: testEmail, password: newPassword });
   await loginUser(newLog.req, newLog.res, nextErr);
   console.log("New Login Result:", newLog.getResult().data.message, "| Success:", newLog.getResult().data.success);
 
-  // Clean up test user
   await User.deleteOne({ email: testEmail });
-  console.log("\nCleaned up test user record.");
+  globalThis.fetch = originalFetch;
+  resetResendClient();
 
   await mongoose.disconnect();
   console.log("\n=========================================");

@@ -340,6 +340,10 @@ const authSlice = createSlice({
         "campusconnect_pending_email"
       );
 
+      localStorage.removeItem(
+        "campusconnect_otp_cooldown_until"
+      );
+
       // Clear any possible old authentication keys
       localStorage.removeItem("token");
       localStorage.removeItem("user");

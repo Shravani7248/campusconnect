@@ -51,19 +51,23 @@ function Login() {
     e.preventDefault();
     setUnverifiedEmail(null);
 
-    if (!formData.email || !formData.password) {
+    const cleanEmail = formData.email.trim().toLowerCase();
+
+    if (!cleanEmail || !formData.password) {
       setLocalError("Please enter both your email address and password.");
       toast.error("Please fill in both email and password.");
       return;
     }
 
-    if (!formData.email.includes("@")) {
+    if (!cleanEmail.includes("@")) {
       setLocalError("Please enter a valid email address.");
       toast.error("Please enter a valid email address.");
       return;
     }
 
-    const result = await dispatch(loginUser(formData));
+    const result = await dispatch(
+      loginUser({ email: cleanEmail, password: formData.password })
+    );
 
     if (loginUser.fulfilled.match(result)) {
       toast.success("Login successful! Welcome back.");
@@ -74,8 +78,8 @@ function Login() {
         typeof errMsg === "string" &&
         (errMsg.toLowerCase().includes("verify") || errMsg.toLowerCase().includes("not verified"))
       ) {
-        setUnverifiedEmail(formData.email);
-        dispatch(setPendingEmail(formData.email));
+        setUnverifiedEmail(cleanEmail);
+        dispatch(setPendingEmail(cleanEmail));
         toast.warning("Email not verified. Please enter the OTP code sent to your email.");
       } else {
         toast.error(errMsg);

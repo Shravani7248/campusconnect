@@ -82,6 +82,7 @@ function Register() {
     const result = await dispatch(registerUser(payload));
 
     if (registerUser.fulfilled.match(result)) {
+      localStorage.removeItem("campusconnect_otp_cooldown_until");
       dispatch(setPendingEmail(cleanEmail));
       toast.success("Account created! A 6-digit verification code was sent to your email.");
       navigate("/verify-email", { state: { email: cleanEmail } });

@@ -1,27 +1,39 @@
 import mongoose from "mongoose";
 
 /**
- * Connect to MongoDB Atlas, Local MongoDB instance, or fallback to MongoMemoryServer
+ * Connect to MongoDB Atlas or local MongoDB instance.
+ * Only falls back to MongoMemoryServer in non-production environments.
  */
 const connectDB = async () => {
-  const mongoUri = process.env.MONGO_URI?.trim() || "mongodb://127.0.0.1:27017/campusconnect";
+  const isProduction = process.env.NODE_ENV === "production";
+  const mongoUri = process.env.MONGO_URI?.trim();
+
+  if (isProduction && !mongoUri) {
+    throw new Error("MONGO_URI is required in production.");
+  }
+
+  const targetUri = mongoUri || "mongodb://127.0.0.1:27017/campusconnect";
 
   try {
     const options = {
-      serverSelectionTimeoutMS: 3000,
-      connectTimeoutMS: 3000,
+      serverSelectionTimeoutMS: isProduction ? 10000 : 3000,
+      connectTimeoutMS: isProduction ? 10000 : 3000,
     };
 
-    const conn = await mongoose.connect(mongoUri, options);
+    const conn = await mongoose.connect(targetUri, options);
 
-    console.log(`MongoDB connected successfully`);
-    console.log(`Database Host: ${conn.connection.host}`);
+    console.log("MongoDB connected successfully");
     console.log(`Database Name: ${conn.connection.name}`);
 
     return conn;
   } catch (error) {
+    if (isProduction) {
+      console.error("Production MongoDB connection failed:", error.message);
+      throw error;
+    }
+
     console.warn("MongoDB connection failed for configured MONGO_URI:", error.message);
-    console.log("Initializing in-memory MongoDB server (mongodb-memory-server)...");
+    console.log("Initializing local development in-memory MongoDB server (mongodb-memory-server)...");
 
     try {
       const { MongoMemoryServer } = await import("mongodb-memory-server");
@@ -32,8 +44,7 @@ const connectDB = async () => {
         dbName: "campusconnect",
       });
 
-      console.log(`In-memory MongoDB connected successfully`);
-      console.log(`Database Host: ${conn.connection.host}`);
+      console.log("In-memory MongoDB connected successfully (development only)");
       console.log(`Database Name: ${conn.connection.name}`);
 
       return conn;
@@ -45,4 +56,3 @@ const connectDB = async () => {
 };
 
 export default connectDB;
-

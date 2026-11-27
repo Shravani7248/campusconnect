@@ -7,7 +7,11 @@
   "scripts": {
     "start": "node index.js",
     "dev": "node --watch index.js",
-    "build": "echo 'Backend ready (no build step required for Node ES modules)'"
+    "build": "echo 'Backend ready (no build step required for Node ES modules)'",
+    "test:resend": "node utils/verifyResendConfig.js",
+    "test:otp": "node tests/testEmailOtpVerification.js",
+    "test:multi": "node tests/testMultiUserEmailOtp.js",
+    "test": "node tests/testEmailOtpVerification.js"
   },
   "keywords": [],
   "author": "",
@@ -21,7 +25,6 @@
     "jsonwebtoken": "^9.0.3",
     "mongodb-memory-server": "^11.2.0",
     "mongoose": "^9.9.2",
-    "nodemailer": "^9.0.5",
     "resend": "^6.20.0"
   }
 }

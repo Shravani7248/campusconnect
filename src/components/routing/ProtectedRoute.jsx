@@ -2,7 +2,8 @@ import { useSelector } from "react-redux";
 import { Navigate, useLocation } from "react-router-dom";
 
 /**
- * Route guard component ensuring user is logged in and possesses required role
+ * Route guard component ensuring user is logged in, email-verified, and possesses required role.
+ * Backend protect() middleware remains authoritative.
  */
 function ProtectedRoute({ children, allowedRoles }) {
   const location = useLocation();
@@ -14,17 +15,27 @@ function ProtectedRoute({ children, allowedRoles }) {
     return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
-  if (allowedRoles && allowedRoles.length > 0) {
-    let user = reduxUser;
-    if (!user) {
-      try {
-        const storedUser = localStorage.getItem("campusconnect_user");
-        user = storedUser ? JSON.parse(storedUser) : null;
-      } catch {
-        user = null;
-      }
+  let user = reduxUser;
+  if (!user) {
+    try {
+      const storedUser = localStorage.getItem("campusconnect_user");
+      user = storedUser ? JSON.parse(storedUser) : null;
+    } catch {
+      user = null;
     }
+  }
 
+  if (user && user.isVerified === false) {
+    return (
+      <Navigate
+        to="/verify-email"
+        state={{ email: user.email || "" }}
+        replace
+      />
+    );
+  }
+
+  if (allowedRoles && allowedRoles.length > 0) {
     const role = user?.role || "student";
     const normalizedRole = role === "administrator" ? "admin" : role;
     const normalizedAllowed = allowedRoles.map((r) =>

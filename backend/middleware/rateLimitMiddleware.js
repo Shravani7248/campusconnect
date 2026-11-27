@@ -16,7 +16,22 @@ export const authLimiter = rateLimit({
 });
 
 /**
- * Strict limiter for sensitive OTP generation & resend endpoints
+ * Strict limiter for registration email-dispatch endpoint
+ * Prevents registration OTP spamming and abuse
+ */
+export const registerLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10, // max 10 registration attempts per 15 min per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many registration attempts from this IP. Please wait 15 minutes before trying again.",
+  },
+});
+
+/**
+ * Strict limiter for OTP generation, resend, and password-reset request endpoints
  * Prevents email spamming and abuse
  */
 export const otpLimiter = rateLimit({
@@ -26,7 +41,22 @@ export const otpLimiter = rateLimit({
   legacyHeaders: false,
   message: {
     success: false,
-    message: "Too many OTP verification requests from this IP. Please wait 15 minutes before requesting again.",
+    message: "Too many OTP requests from this IP. Please wait 15 minutes before requesting again.",
+  },
+});
+
+/**
+ * Strict limiter for OTP verification & password-reset submission endpoints
+ * Mitigates distributed OTP guessing
+ */
+export const verifyOtpLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 20, // max 20 verification attempts per 15 min per IP
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    success: false,
+    message: "Too many verification attempts from this IP. Please wait 15 minutes before trying again.",
   },
 });
 

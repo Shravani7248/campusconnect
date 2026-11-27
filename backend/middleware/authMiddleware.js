@@ -1,8 +1,9 @@
 import jwt from "jsonwebtoken";
 import User from "../models/User.js";
+import { getJwtSecret } from "../utils/generateToken.js";
 
 /**
- * Middleware to protect routes via JWT authentication
+ * Middleware to protect routes via JWT authentication and verified-account enforcement
  */
 export const protect = async (req, res, next) => {
   let token;
@@ -14,7 +15,7 @@ export const protect = async (req, res, next) => {
     try {
       token = req.headers.authorization.split(" ")[1];
 
-      const secret = process.env.JWT_SECRET || "campusconnect_default_jwt_secret_key_2026";
+      const secret = getJwtSecret();
       const decoded = jwt.verify(token, secret);
 
       const user = await User.findById(decoded.id).select("-password");
@@ -26,8 +27,15 @@ export const protect = async (req, res, next) => {
         });
       }
 
+      if (user.isVerified !== true) {
+        return res.status(403).json({
+          success: false,
+          message: "Email verification required. Please verify your email address to access this resource.",
+        });
+      }
+
       req.user = user;
-      next();
+      return next();
     } catch (error) {
       console.error("Auth middleware error:", error.message);
       return res.status(401).json({
@@ -37,12 +45,10 @@ export const protect = async (req, res, next) => {
     }
   }
 
-  if (!token) {
-    return res.status(401).json({
-      success: false,
-      message: "Not authorized, no token provided",
-    });
-  }
+  return res.status(401).json({
+    success: false,
+    message: "Not authorized, no token provided",
+  });
 };
 
 /**
@@ -69,6 +75,6 @@ export const authorize = (...roles) => {
         message: `Role (${userRole || "guest"}) is not authorized to perform this operation`,
       });
     }
-    next();
+    return next();
   };
 };

@@ -13,7 +13,13 @@ import {
   googleTokenAuth,
 } from "../controllers/authController.js";
 import { protect } from "../middleware/authMiddleware.js";
-import { authLimiter, otpLimiter, loginLimiter } from "../middleware/rateLimitMiddleware.js";
+import {
+  authLimiter,
+  registerLimiter,
+  otpLimiter,
+  verifyOtpLimiter,
+  loginLimiter,
+} from "../middleware/rateLimitMiddleware.js";
 
 const router = express.Router();
 
@@ -21,13 +27,13 @@ const router = express.Router();
 router.use(authLimiter);
 
 // Public Email/Password & OTP Endpoints
-router.post("/register", registerUser);
-router.post("/verify-email", verifyEmail);
+router.post("/register", registerLimiter, registerUser);
+router.post("/verify-email", verifyOtpLimiter, verifyEmail);
 router.post("/resend-otp", otpLimiter, resendVerificationOTP);
 router.post("/login", loginLimiter, loginUser);
 router.post("/forgot-password", otpLimiter, forgotPassword);
-router.post("/verify-reset-otp", verifyResetOTP);
-router.post("/reset-password", resetPassword);
+router.post("/verify-reset-otp", verifyOtpLimiter, verifyResetOTP);
+router.post("/reset-password", verifyOtpLimiter, resetPassword);
 
 // Google OAuth 2.0 Endpoints
 router.get("/google", googleAuth);
