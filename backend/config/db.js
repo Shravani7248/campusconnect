@@ -6,6 +6,10 @@ import mongoose from "mongoose";
  * Only falls back to MongoMemoryServer in non-production environments.
  */
 const connectDB = async () => {
+  if (mongoose.connection.readyState === 1) {
+    return mongoose.connection;
+  }
+
   const isProduction = process.env.NODE_ENV === "production";
   const mongoUri = (process.env.MONGO_URI || process.env.MONGODB_URI)?.trim();
 

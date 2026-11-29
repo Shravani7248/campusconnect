@@ -256,21 +256,37 @@ app.use(errorHandler);
 // Start server after MongoDB connection succeeds.
 const PORT = process.env.PORT || 5000;
 
-try {
-  await connectDB();
+let serverPromise = null;
 
-  await seedAdminUser();
+export const startServer = async () => {
+  if (serverPromise) return serverPromise;
 
-  startWeeklyProgressJob();
+  serverPromise = (async () => {
+    try {
+      await connectDB();
 
-  app.listen(PORT, "0.0.0.0", () => {
-    console.log(
-      `CampusConnect server running on port ${PORT} (${isProduction ? "production" : "development"})`
-    );
+      await seedAdminUser();
 
-    console.log(`Frontend directory: ${frontendDistPath}`);
-  });
-} catch (error) {
-  console.error("Failed to start server:", error.message);
-  process.exit(1);
-}
+      startWeeklyProgressJob();
+
+      const server = app.listen(PORT, "0.0.0.0", () => {
+        console.log(
+          `CampusConnect server running on port ${PORT} (${isProduction ? "production" : "development"})`
+        );
+
+        console.log(`Frontend directory: ${frontendDistPath}`);
+      });
+
+      return server;
+    } catch (error) {
+      console.error("Failed to start server:", error.message);
+      process.exit(1);
+    }
+  })();
+
+  return serverPromise;
+};
+
+startServer();
+
+export default app;
