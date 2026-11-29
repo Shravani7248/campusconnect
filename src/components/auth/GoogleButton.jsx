@@ -1,15 +1,18 @@
 import { useState } from "react";
 
-export function GoogleButton({ label = "Continue with Google", disabled = false }) {
+export function GoogleButton({
+  label = "Continue with Google",
+  disabled = false,
+}) {
   const [redirecting, setRedirecting] = useState(false);
 
   const handleGoogleLogin = () => {
     if (disabled || redirecting) return;
+
     setRedirecting(true);
 
-    const apiUrl = import.meta.env.VITE_API_URL || "http://localhost:5000/api";
-    // Redirect browser to backend Google OAuth initiation route
-    window.location.href = `${apiUrl}/auth/google`;
+    // Same-domain backend Google OAuth endpoint
+    window.location.href = "/api/auth/google";
   };
 
   return (
@@ -40,14 +43,16 @@ export function GoogleButton({ label = "Continue with Google", disabled = false 
         if (!disabled && !redirecting) {
           e.currentTarget.style.backgroundColor = "#f8fafc";
           e.currentTarget.style.borderColor = "#94a3b8";
-          e.currentTarget.style.boxShadow = "0 3px 6px rgba(0, 0, 0, 0.08)";
+          e.currentTarget.style.boxShadow =
+            "0 3px 6px rgba(0, 0, 0, 0.08)";
         }
       }}
       onMouseLeave={(e) => {
         if (!disabled && !redirecting) {
           e.currentTarget.style.backgroundColor = "#ffffff";
           e.currentTarget.style.borderColor = "#cbd5e1";
-          e.currentTarget.style.boxShadow = "0 1px 3px rgba(0, 0, 0, 0.05)";
+          e.currentTarget.style.boxShadow =
+            "0 1px 3px rgba(0, 0, 0, 0.05)";
         }
       }}
     >
@@ -67,7 +72,6 @@ export function GoogleButton({ label = "Continue with Google", disabled = false 
         </>
       ) : (
         <>
-          {/* Official Multi-Color Google "G" Icon */}
           <svg
             width="20"
             height="20"
