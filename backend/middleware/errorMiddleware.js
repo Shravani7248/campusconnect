@@ -62,6 +62,10 @@ export const errorHandler = (err, req, res, next) => {
     message = "Authorization token has expired. Please log in again.";
   }
 
+  if (statusCode >= 500) {
+    console.error(`[Server Error] ${req.method} ${req.originalUrl}:`, err.message);
+  }
+
   res.status(statusCode).json({
     success: false,
     message,

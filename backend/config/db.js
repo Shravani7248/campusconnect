@@ -2,14 +2,15 @@ import mongoose from "mongoose";
 
 /**
  * Connect to MongoDB Atlas or local MongoDB instance.
+ * Supports both MONGO_URI and Hostinger auto-injected MONGODB_URI.
  * Only falls back to MongoMemoryServer in non-production environments.
  */
 const connectDB = async () => {
   const isProduction = process.env.NODE_ENV === "production";
-  const mongoUri = process.env.MONGO_URI?.trim();
+  const mongoUri = (process.env.MONGO_URI || process.env.MONGODB_URI)?.trim();
 
   if (isProduction && !mongoUri) {
-    throw new Error("MONGO_URI is required in production.");
+    throw new Error("MONGO_URI (or MONGODB_URI) is required in production.");
   }
 
   const targetUri = mongoUri || "mongodb://127.0.0.1:27017/campusconnect";
