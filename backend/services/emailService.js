@@ -227,3 +227,73 @@ export const sendPasswordResetOTP = async (email, otp, name = "User") => {
     label: "Password Reset OTP",
   });
 };
+
+export const sendCourseEnrollmentConfirmation = async ({
+  email,
+  name = "Student",
+  courseTitle,
+  enrollmentId,
+}) => {
+  const cleanName = String(name || "Student").trim();
+  const cleanTitle = String(courseTitle || "Your course").trim();
+  const subject = `Enrollment confirmed: ${cleanTitle}`;
+  const text = `Hi ${cleanName}, you have been enrolled in ${cleanTitle}.`;
+  const html = `<p>Hi ${cleanName},</p><p>You have been successfully enrolled in <strong>${cleanTitle}</strong>.</p>`;
+
+  return sendEmail({
+    to: email,
+    subject,
+    text,
+    html,
+    label: "Course Enrollment",
+    idempotencyKey: `course-enrollment-${String(enrollmentId)}`,
+  });
+};
+
+export const sendInstructorEnrollmentNotification = async ({
+  email,
+  instructorName = "Instructor",
+  studentName,
+  courseTitle,
+  enrollmentId,
+}) => {
+  const subject = `New enrollment: ${courseTitle}`;
+  const text = `${studentName} enrolled in ${courseTitle}.`;
+  const html = `<p>Hi ${instructorName},</p><p><strong>${studentName}</strong> enrolled in <strong>${courseTitle}</strong>.</p>`;
+
+  return sendEmail({
+    to: email,
+    subject,
+    text,
+    html,
+    label: "Instructor Enrollment Notification",
+    idempotencyKey: `instructor-course-enrollment-${String(enrollmentId)}`,
+  });
+};
+
+export const sendWeeklyProgressSummary = async ({
+  email,
+  name = "Student",
+  weekLabel,
+  summaries,
+  referenceId,
+}) => {
+  const cleanName = String(name || "Student").trim();
+  const rows = summaries
+    .map((item) => `${item.title}: ${item.progressPercent}%`)
+    .join("\n");
+  const subject = `Your weekly Course Progress Summary - ${weekLabel}`;
+  const text = `Hi ${cleanName},\n\n${rows || "No active course progress."}`;
+  const html = `<p>Hi ${cleanName},</p><p><strong>Weekly course progress</strong></p><ul>${summaries
+    .map((item) => `<li>${item.title}: ${item.progressPercent}%</li>`)
+    .join("")}</ul>`;
+
+  return sendEmail({
+    to: email,
+    subject,
+    text,
+    html,
+    label: "Weekly Progress Summary",
+    idempotencyKey: `weekly-progress-${String(referenceId)}-${String(weekLabel)}`,
+  });
+};

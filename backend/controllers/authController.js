@@ -2,7 +2,7 @@ import crypto from "crypto";
 import bcrypt from "bcryptjs";
 import User from "../models/User.js";
 import { generateOTP, hashOTP, verifyOTPHash } from "../utils/generateOTP.js";
-import { generateToken } from "../utils/generateToken.js";
+import { generateToken, getJwtSecret } from "../utils/generateToken.js";
 import { sendVerificationOTP, sendPasswordResetOTP } from "../services/emailService.js";
 
 /**
@@ -10,6 +10,56 @@ import { sendVerificationOTP, sendPasswordResetOTP } from "../services/emailServ
  */
 const getClientUrl = () => {
   return (process.env.CLIENT_URL || "http://localhost:5173").replace(/\/$/, "");
+};
+
+// OAuth state is an HMAC-signed, short-lived token so it can be verified
+// statelessly (no session store / no extra dependency).
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+const signOAuthState = () => {
+  const payload = Buffer.from(
+    JSON.stringify({ ts: Date.now(), nonce: crypto.randomBytes(16).toString("hex") })
+  ).toString("base64url");
+  const signature = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${signature}`;
+};
+
+const verifyOAuthState = (state) => {
+  if (!state || typeof state !== "string") return false;
+
+  const parts = state.split(".");
+  if (parts.length !== 2) return false;
+
+  const [payload, signature] = parts;
+  if (!payload || !signature) return false;
+
+  const expected = crypto
+    .createHmac("sha256", getJwtSecret())
+    .update(payload)
+    .digest("base64url");
+
+  const providedBuffer = Buffer.from(signature);
+  const expectedBuffer = Buffer.from(expected);
+  if (
+    providedBuffer.length !== expectedBuffer.length ||
+    !crypto.timingSafeEqual(providedBuffer, expectedBuffer)
+  ) {
+    return false;
+  }
+
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    return (
+      typeof data?.ts === "number" &&
+      Number.isFinite(data.ts) &&
+      Math.abs(Date.now() - data.ts) <= OAUTH_STATE_TTL_MS
+    );
+  } catch {
+    return false;
+  }
 };
 
 // Standard resend cooldown in seconds (matches UI timer)
@@ -499,8 +549,9 @@ export const googleAuth = async (req, res) => {
     );
   }
 
-  // Create state nonce for CSRF protection
-  const state = crypto.randomBytes(16).toString("hex");
+  // Sign state with the server secret so callback requests are tamper-resistant
+  // and expire after the OAuth flow timeout.
+  const state = signOAuthState();
 
   const params = new URLSearchParams({
     client_id: clientId,
@@ -523,7 +574,16 @@ export const googleAuth = async (req, res) => {
  */
 export const googleAuthCallback = async (req, res) => {
   const clientUrl = getClientUrl();
-  const { code, error } = req.query;
+  const { code, error, state } = req.query;
+
+  // Reject missing/expired/forged state before touching the code exchange.
+  if (!verifyOAuthState(state)) {
+    return res.redirect(
+      `${clientUrl}/login?error=${encodeURIComponent(
+        "Invalid or expired Google sign-in attempt. Please try again."
+      )}`
+    );
+  }
 
   // Handle user cancellation or access denial
   if (error) {
@@ -584,7 +644,14 @@ export const googleAuthCallback = async (req, res) => {
       return res.redirect(`${clientUrl}/login?error=${encodeURIComponent("Could not retrieve email from Google profile.")}`);
     }
 
-    const { sub: googleId, email, name, picture } = profile;
+    const { sub: googleId, email, name, picture, email_verified } = profile;
+    if (!googleId || !email || email_verified !== true) {
+      return res.redirect(
+        `${clientUrl}/login?error=${encodeURIComponent(
+          "Google did not provide a verified email account."
+        )}`
+      );
+    }
     const cleanEmail = email.toLowerCase().trim();
 
     // 3. Find or link or create user
@@ -675,8 +742,29 @@ export const googleTokenAuth = async (req, res, next) => {
       });
     }
 
-    const { sub: googleId, email, name, picture } = payload;
+    const { sub: googleId, email, name, picture, email_verified } = payload;
+    if (!googleId || !email || (email_verified !== true && email_verified !== "true")) {
+      return res.status(401).json({
+        success: false,
+        message: "Google did not provide a verified email account.",
+      });
+    }
     const cleanEmail = email.toLowerCase().trim();
+
+    // Reject tokens minted for a different Google application (audience check).
+    const expectedClientId = (process.env.GOOGLE_CLIENT_ID || "").trim();
+    if (!expectedClientId || expectedClientId === "your_google_client_id_here") {
+      return res.status(500).json({
+        success: false,
+        message: "Google Sign-In is not configured on the server.",
+      });
+    }
+    if (payload.aud !== expectedClientId) {
+      return res.status(401).json({
+        success: false,
+        message: "Google credential was not issued for this application.",
+      });
+    }
 
     let user = await User.findOne({ googleId });
 
@@ -728,6 +816,41 @@ export const googleTokenAuth = async (req, res, next) => {
   }
 };
 
+const DEFAULT_NOTIFICATION_PREFERENCES = {
+  emailNotifications: true,
+  courseNotifications: true,
+  placementNotifications: true,
+  eventNotifications: true,
+  systemNotifications: true,
+};
+
+const formatUserProfile = (user) => ({
+  id: user._id,
+  name: user.name,
+  email: user.email,
+  role: user.role,
+  isVerified: user.isVerified,
+  avatar: user.avatar || null,
+  authProvider: user.authProvider || "local",
+  notificationPreferences: {
+    emailNotifications:
+      user.notificationPreferences?.emailNotifications ??
+      DEFAULT_NOTIFICATION_PREFERENCES.emailNotifications,
+    courseNotifications:
+      user.notificationPreferences?.courseNotifications ??
+      DEFAULT_NOTIFICATION_PREFERENCES.courseNotifications,
+    placementNotifications:
+      user.notificationPreferences?.placementNotifications ??
+      DEFAULT_NOTIFICATION_PREFERENCES.placementNotifications,
+    eventNotifications:
+      user.notificationPreferences?.eventNotifications ??
+      DEFAULT_NOTIFICATION_PREFERENCES.eventNotifications,
+    systemNotifications:
+      user.notificationPreferences?.systemNotifications ??
+      DEFAULT_NOTIFICATION_PREFERENCES.systemNotifications,
+  },
+});
+
 /**
  * @desc    Get Current User Profile
  * @route   GET /api/auth/me
@@ -737,16 +860,166 @@ export const getMe = async (req, res) => {
   res.status(200).json({
     success: true,
     data: {
-      user: {
-        id: req.user._id,
-        name: req.user.name,
-        email: req.user.email,
-        role: req.user.role,
-        isVerified: req.user.isVerified,
-        avatar: req.user.avatar || null,
-      },
+      user: formatUserProfile(req.user),
     },
   });
+};
+
+/**
+ * @desc    Update Current User Profile & Notification Preferences
+ * @route   PUT /api/auth/me
+ * @access  Private
+ */
+export const updateMe = async (req, res, next) => {
+  try {
+    const { name, email, notificationPreferences } = req.body || {};
+
+    const user = await User.findById(req.user._id).select("-password -verificationOTP -resetOTP");
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    // Preserve email verification security: reject direct email changes
+    if (email !== undefined) {
+      const cleanEmail = String(email).toLowerCase().trim();
+      if (cleanEmail && cleanEmail !== user.email) {
+        return res.status(400).json({
+          success: false,
+          message: "Email address cannot be changed directly because it is tied to your verified account identity.",
+        });
+      }
+    }
+
+    // Update name if provided
+    if (name !== undefined) {
+      const cleanName = String(name).trim();
+      if (cleanName.length < 2 || cleanName.length > 100) {
+        return res.status(400).json({
+          success: false,
+          message: "Name must be between 2 and 100 characters.",
+        });
+      }
+      user.name = cleanName;
+    }
+
+    // Update notification preferences if provided
+    if (notificationPreferences !== undefined) {
+      if (
+        typeof notificationPreferences !== "object" ||
+        notificationPreferences === null ||
+        Array.isArray(notificationPreferences)
+      ) {
+        return res.status(400).json({
+          success: false,
+          message: "notificationPreferences must be an object.",
+        });
+      }
+
+      const allowedPrefKeys = [
+        "emailNotifications",
+        "courseNotifications",
+        "placementNotifications",
+        "eventNotifications",
+        "systemNotifications",
+      ];
+
+      const currentPrefs = formatUserProfile(user).notificationPreferences;
+      for (const key of allowedPrefKeys) {
+        if (notificationPreferences[key] !== undefined) {
+          if (typeof notificationPreferences[key] !== "boolean") {
+            return res.status(400).json({
+              success: false,
+              message: `${key} must be a boolean value.`,
+            });
+          }
+          currentPrefs[key] = notificationPreferences[key];
+        }
+      }
+
+      user.notificationPreferences = currentPrefs;
+    }
+
+    await user.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Profile and preferences updated successfully.",
+      data: {
+        user: formatUserProfile(user),
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+/**
+ * @desc    Change Current User Password
+ * @route   POST /api/auth/change-password
+ * @access  Private
+ */
+export const changePassword = async (req, res, next) => {
+  try {
+    const { currentPassword, newPassword } = req.body || {};
+
+    if (!currentPassword || !newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password and new password are required.",
+      });
+    }
+
+    if (typeof newPassword !== "string" || newPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be at least 6 characters long.",
+      });
+    }
+
+    if (currentPassword === newPassword) {
+      return res.status(400).json({
+        success: false,
+        message: "New password must be different from your current password.",
+      });
+    }
+
+    const user = await User.findById(req.user._id);
+    if (!user) {
+      return res.status(404).json({
+        success: false,
+        message: "User not found",
+      });
+    }
+
+    if (!user.password) {
+      return res.status(400).json({
+        success: false,
+        message: "Password change is not available for Google OAuth accounts without a local password.",
+      });
+    }
+
+    const isMatch = await bcrypt.compare(currentPassword, user.password);
+    if (!isMatch) {
+      return res.status(400).json({
+        success: false,
+        message: "Current password is incorrect.",
+      });
+    }
+
+    const salt = await bcrypt.genSalt(10);
+    user.password = await bcrypt.hash(newPassword, salt);
+    await user.save();
+
+    res.status(200).json({
+      success: true,
+      message: "Password changed successfully.",
+    });
+  } catch (error) {
+    next(error);
+  }
 };
 
 /**

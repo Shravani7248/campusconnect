@@ -43,6 +43,14 @@ export const updateUserRole = async (req, res, next) => {
       });
     }
 
+    // Prevent an administrator from demoting themselves (self-lockout protection).
+    if (id === req.user._id.toString() && role !== user.role) {
+      return res.status(400).json({
+        success: false,
+        message: "You cannot change your own role. Ask another administrator to update it.",
+      });
+    }
+
     user.role = role === "administrator" ? "admin" : role;
     await user.save();
 
@@ -88,6 +96,48 @@ export const deleteUser = async (req, res, next) => {
     res.status(200).json({
       success: true,
       message: "User account deleted successfully",
+    });
+  } catch (error) {
+    next(error);
+  }
+};
+
+export const updateUserActiveStatus = async (req, res, next) => {
+  try {
+    const { id } = req.params;
+    const { isActive } = req.body;
+
+    if (typeof isActive !== "boolean") {
+      return res.status(400).json({
+        success: false,
+        message: "isActive must be a boolean",
+      });
+    }
+    if (id === req.user._id.toString()) {
+      return res.status(400).json({
+        success: false,
+        message: "Administrators cannot deactivate their own account.",
+      });
+    }
+
+    const user = await User.findById(id);
+    if (!user) {
+      return res.status(404).json({ success: false, message: "User not found" });
+    }
+
+    user.isActive = isActive;
+    await user.save();
+
+    res.status(200).json({
+      success: true,
+      message: `User account ${isActive ? "activated" : "deactivated"} successfully`,
+      data: {
+        id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+      },
     });
   } catch (error) {
     next(error);

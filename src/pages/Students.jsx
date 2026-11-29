@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { fetchStudents, createStudent, deleteStudent, clearStudentError, clearStudentSuccess } from "../redux/slices/studentSlice";
+import { fetchStudents, createStudent, updateStudent, deleteStudent, clearStudentError, clearStudentSuccess } from "../redux/slices/studentSlice";
 import {
   ArrowLeft,
   Plus,
@@ -34,7 +34,9 @@ function Students() {
   const canModify = role === "admin" || role === "administrator" || role === "faculty";
 
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
   const [search, setSearch] = useState("");
+  const [formError, setFormError] = useState("");
 
   const [student, setStudent] = useState({
     name: "",
@@ -66,23 +68,54 @@ function Students() {
     }));
   };
 
+  const openCreateForm = () => {
+    setEditingId(null);
+    setFormError("");
+    setStudent({ name: "", email: "", department: "", year: "", rollNo: "" });
+    setShowForm(true);
+  };
+
+  const openEditForm = (item) => {
+    setEditingId(item._id);
+    setFormError("");
+    setStudent({
+      name: item.name || "",
+      email: item.email || "",
+      department: item.department || "",
+      year: item.year || "",
+      rollNo: item.rollNo || "",
+    });
+    setShowForm(true);
+  };
+
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    setFormError("");
+  };
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+    setFormError("");
 
-    const result = await dispatch(createStudent(student));
-    if (createStudent.fulfilled.match(result)) {
-      setStudent({
-        name: "",
-        email: "",
-        department: "",
-        year: "",
-        rollNo: "",
-      });
-      setShowForm(false);
+    const result = editingId
+      ? await dispatch(updateStudent({ id: editingId, studentData: student }))
+      : await dispatch(createStudent(student));
+
+    const action = editingId ? updateStudent : createStudent;
+    if (action.fulfilled.match(result)) {
+      setStudent({ name: "", email: "", department: "", year: "", rollNo: "" });
+      closeForm();
+    } else {
+      setFormError(result.payload || "Failed to save student record.");
     }
   };
 
   const handleDelete = (id) => {
+    const confirmed = window.confirm(
+      "Delete this student record? This action cannot be undone."
+    );
+    if (!confirmed) return;
     dispatch(deleteStudent(id));
   };
 
@@ -106,7 +139,7 @@ function Students() {
           {canModify ? (
             <button
               className="add-student-btn"
-              onClick={() => setShowForm(true)}
+              onClick={openCreateForm}
             >
               <Plus size={18} />
               Add Student Record
@@ -123,6 +156,12 @@ function Students() {
         {error && (
           <div style={{ padding: "12px 16px", backgroundColor: "#fef2f2", border: "1px solid #fca5a5", borderRadius: "10px", color: "#dc2626", fontSize: "14px", marginBottom: "20px" }}>
             {error}
+          </div>
+        )}
+
+        {formError && (
+          <div style={{ padding: "12px 16px", backgroundColor: "#fef2f2", border: "1px solid #fca5a5", borderRadius: "10px", color: "#dc2626", fontSize: "14px", marginBottom: "20px" }}>
+            {formError}
           </div>
         )}
 
@@ -204,13 +243,23 @@ function Students() {
 
                     {canModify && (
                       <td>
-                        <button
-                          className="delete-student-btn"
-                          onClick={() => handleDelete(item._id)}
-                          title="Delete Student Record"
-                        >
-                          <Trash2 size={16} />
-                        </button>
+                        <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+                          <button
+                            className="secondary-hero-btn"
+                            onClick={() => openEditForm(item)}
+                            title="Edit Student Record"
+                            style={{ padding: "6px 10px", fontSize: "12px" }}
+                          >
+                            Edit
+                          </button>
+                          <button
+                            className="delete-student-btn"
+                            onClick={() => handleDelete(item._id)}
+                            title="Delete Student Record"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
                       </td>
                     )}
                   </tr>
@@ -232,13 +281,18 @@ function Students() {
             <div className="student-modal">
               <div className="student-modal-header">
                 <div>
-                  <span className="dashboard-badge">NEW ENROLLMENT</span>
-                  <h2 style={{ fontSize: "22px", fontWeight: "800", color: "#0f172a" }}>Add Student Record</h2>
-                  <p style={{ fontSize: "13px", color: "#64748b" }}>Enter student details to add to database.</p>
+                  <span className="dashboard-badge">{editingId ? "EDIT ENROLLMENT" : "NEW ENROLLMENT"}</span>
+                  <h2 style={{ fontSize: "22px", fontWeight: "800", color: "#0f172a" }}>
+                    {editingId ? "Edit Student Record" : "Add Student Record"}
+                  </h2>
+                  <p style={{ fontSize: "13px", color: "#64748b" }}>
+                    {editingId ? "Update student details in the database." : "Enter student details to add to database."}
+                  </p>
                 </div>
 
                 <button
-                  onClick={() => setShowForm(false)}
+                  type="button"
+                  onClick={closeForm}
                   style={{ color: "#64748b", padding: "4px" }}
                 >
                   <X size={20} />
@@ -321,7 +375,7 @@ function Students() {
                   <button
                     type="button"
                     className="cancel-btn"
-                    onClick={() => setShowForm(false)}
+                    onClick={closeForm}
                   >
                     Cancel
                   </button>
@@ -332,7 +386,13 @@ function Students() {
                     disabled={loading}
                   >
                     <Plus size={18} />
-                    {loading ? "Adding Record..." : "Save Student"}
+                    {loading
+                      ? editingId
+                        ? "Saving Changes..."
+                        : "Adding Record..."
+                      : editingId
+                      ? "Save Changes"
+                      : "Save Student"}
                   </button>
                 </div>
               </form>

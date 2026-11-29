@@ -24,6 +24,8 @@ import { Toaster } from "sonner";
 
 // Application & Protected Pages
 import ProtectedRoute from "./components/routing/ProtectedRoute";
+import ErrorBoundary from "./components/common/ErrorBoundary";
+import NotFound from "./pages/NotFound";
 import Dashboard from "./pages/Dashboard";
 import Students from "./pages/Students";
 import Academics from "./pages/Academics";
@@ -59,8 +61,9 @@ function Home() {
 
 function App() {
   return (
-    <Provider store={store}>
-      <BrowserRouter>
+    <ErrorBoundary>
+      <Provider store={store}>
+        <BrowserRouter>
         <Toaster position="top-right" richColors closeButton expand={false} />
         <Routes>
           {/* Public Landing & Authentication Routes */}
@@ -85,7 +88,7 @@ function App() {
           <Route
             path="/dashboard/students"
             element={
-              <ProtectedRoute>
+              <ProtectedRoute allowedRoles={["admin", "faculty"]}>
                 <Students />
               </ProtectedRoute>
             }
@@ -138,9 +141,11 @@ function App() {
               </ProtectedRoute>
             }
           />
+          <Route path="*" element={<NotFound />} />
         </Routes>
       </BrowserRouter>
     </Provider>
+    </ErrorBoundary>
   );
 }
 

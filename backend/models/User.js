@@ -45,6 +45,10 @@ const userSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
     },
+    isActive: {
+      type: Boolean,
+      default: true,
+    },
     verificationOTP: {
       otpHash: { type: String, default: null },
       expiresAt: { type: Date, default: null },
@@ -62,6 +66,13 @@ const userSchema = new mongoose.Schema(
     lastResetOtpSentAt: {
       type: Date,
       default: null,
+    },
+    notificationPreferences: {
+      emailNotifications: { type: Boolean, default: true },
+      courseNotifications: { type: Boolean, default: true },
+      placementNotifications: { type: Boolean, default: true },
+      eventNotifications: { type: Boolean, default: true },
+      systemNotifications: { type: Boolean, default: true },
     },
   },
   {

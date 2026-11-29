@@ -35,6 +35,21 @@ export const errorHandler = (err, req, res, next) => {
       .join(", ");
   }
 
+  // Handle CORS rejection
+  if (err.message && err.message.startsWith("CORS policy:")) {
+    statusCode = 403;
+    message = err.message;
+  }
+
+  // Handle Multer upload errors
+  if (err.name === "MulterError") {
+    statusCode = 400;
+    message =
+      err.code === "LIMIT_FILE_SIZE"
+        ? "Uploaded file exceeds the maximum allowed size (5MB)."
+        : "Invalid file upload. Please check file type and field name.";
+  }
+
   // Handle JWT Error
   if (err.name === "JsonWebTokenError") {
     statusCode = 401;

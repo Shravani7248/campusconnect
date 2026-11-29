@@ -5,6 +5,8 @@ import {
   resendVerificationOTP,
   loginUser,
   getMe,
+  updateMe,
+  changePassword,
   forgotPassword,
   verifyResetOTP,
   resetPassword,
@@ -42,5 +44,7 @@ router.post("/google/credential", googleTokenAuth);
 
 // Protected Auth Endpoints
 router.get("/me", protect, getMe);
+router.put("/me", protect, updateMe);
+router.post("/change-password", protect, changePassword);
 
 export default router;

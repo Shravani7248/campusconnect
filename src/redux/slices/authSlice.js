@@ -1,12 +1,59 @@
 import { createSlice, createAsyncThunk } from "@reduxjs/toolkit";
 import api from "../../services/api";
 
-const initialToken =
-  localStorage.getItem("campusconnect_token") || null;
+const readStoredToken = () => {
+  try {
+    return localStorage.getItem("campusconnect_token") || null;
+  } catch {
+    return null;
+  }
+};
 
-const storedUser = localStorage.getItem("campusconnect_user");
+const initialToken = readStoredToken();
 
-const initialUser = storedUser ? JSON.parse(storedUser) : null;
+const readStoredPendingEmail = () => {
+  try {
+    return localStorage.getItem("campusconnect_pending_email") || "";
+  } catch {
+    return "";
+  }
+};
+
+const safeSetStorage = (key, value) => {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Storage can be unavailable; Redux state remains the source of truth.
+  }
+};
+
+const safeRemoveStorage = (key) => {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Storage can be unavailable; Redux logout still completes.
+  }
+};
+
+// Guard against corrupted/hand-edited localStorage values so a bad entry
+// cannot crash the app on boot.
+const readStoredUser = () => {
+  try {
+    const storedUser = localStorage.getItem("campusconnect_user");
+    if (!storedUser) return null;
+    const parsed = JSON.parse(storedUser);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    try {
+      localStorage.removeItem("campusconnect_user");
+    } catch {
+      // ignore storage errors
+    }
+    return null;
+  }
+};
+
+const initialUser = readStoredUser();
 
 // ======================================================
 // REGISTER
@@ -192,6 +239,47 @@ export const getMe = createAsyncThunk(
 );
 
 // ======================================================
+// UPDATE PROFILE & PREFERENCES
+// ======================================================
+
+export const updateProfile = createAsyncThunk(
+  "auth/updateProfile",
+  async (payload, { rejectWithValue }) => {
+    try {
+      const response = await api.put("/auth/me", payload);
+      return response.data;
+    } catch (error) {
+      return rejectWithValue(
+        error.response?.data?.message ||
+          "Failed to update profile."
+      );
+    }
+  }
+);
+
+// ======================================================
+// CHANGE PASSWORD
+// ======================================================
+
+export const changePassword = createAsyncThunk(
+  "auth/changePassword",
+  async ({ currentPassword, newPassword }, { rejectWithValue }) => {
+    try {
+      const response = await api.post("/auth/change-password", {
+        currentPassword,
+        newPassword,
+      });
+      return response.data;
+    } catch (error) {
+      return rejectWithValue(
+        error.response?.data?.message ||
+          "Failed to change password."
+      );
+    }
+  }
+);
+
+// ======================================================
 // GOOGLE LOGIN WITH CREDENTIAL
 // ======================================================
 
@@ -219,10 +307,7 @@ const initialState = {
 
   token: initialToken,
 
-  pendingEmail:
-    localStorage.getItem(
-      "campusconnect_pending_email"
-    ) || "",
+  pendingEmail: readStoredPendingEmail(),
 
   resetEmail: "",
 
@@ -267,11 +352,7 @@ const authSlice = createSlice({
 
     setPendingEmail: (state, action) => {
       state.pendingEmail = action.payload;
-
-      localStorage.setItem(
-        "campusconnect_pending_email",
-        action.payload
-      );
+      safeSetStorage("campusconnect_pending_email", action.payload);
     },
 
     // --------------------------------------------------
@@ -294,12 +375,12 @@ const authSlice = createSlice({
       state.pendingEmail = "";
 
       if (token) {
-        localStorage.setItem("campusconnect_token", token);
+        safeSetStorage("campusconnect_token", token);
       }
       if (user) {
-        localStorage.setItem("campusconnect_user", JSON.stringify(user));
+        safeSetStorage("campusconnect_user", JSON.stringify(user));
       }
-      localStorage.removeItem("campusconnect_pending_email");
+      safeRemoveStorage("campusconnect_pending_email");
     },
 
     // --------------------------------------------------
@@ -328,34 +409,22 @@ const authSlice = createSlice({
       state.successMessage = null;
 
       // Clear browser storage
-      localStorage.removeItem(
-        "campusconnect_token"
-      );
+      [
+        "campusconnect_token",
+        "campusconnect_user",
+        "campusconnect_pending_email",
+        "campusconnect_otp_cooldown_until",
+        "token",
+        "user",
+        "authToken",
+      ].forEach(safeRemoveStorage);
 
-      localStorage.removeItem(
-        "campusconnect_user"
-      );
-
-      localStorage.removeItem(
-        "campusconnect_pending_email"
-      );
-
-      localStorage.removeItem(
-        "campusconnect_otp_cooldown_until"
-      );
-
-      // Clear any possible old authentication keys
-      localStorage.removeItem("token");
-      localStorage.removeItem("user");
-      localStorage.removeItem("authToken");
-
-      sessionStorage.removeItem(
-        "campusconnect_token"
-      );
-
-      sessionStorage.removeItem(
-        "campusconnect_user"
-      );
+      try {
+        sessionStorage.removeItem("campusconnect_token");
+        sessionStorage.removeItem("campusconnect_user");
+      } catch {
+        // Session storage can be unavailable; Redux logout is unaffected.
+      }
     },
   },
 
@@ -541,19 +610,6 @@ const authSlice = createSlice({
         (state, action) => {
           state.loading = false;
           state.error = action.payload;
-
-          // Make sure failed login does not
-          // leave an old authentication session.
-          state.token = null;
-          state.user = null;
-
-          localStorage.removeItem(
-            "campusconnect_token"
-          );
-
-          localStorage.removeItem(
-            "campusconnect_user"
-          );
         }
       )
 
@@ -716,6 +772,51 @@ const authSlice = createSlice({
       })
 
       .addCase(googleLoginWithCredential.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+
+      // ==================================================
+      // UPDATE PROFILE
+      // ==================================================
+
+      .addCase(updateProfile.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+
+      .addCase(updateProfile.fulfilled, (state, action) => {
+        state.loading = false;
+        const user = action.payload.data?.user;
+        if (user) {
+          state.user = user;
+          safeSetStorage("campusconnect_user", JSON.stringify(user));
+        }
+        state.successMessage =
+          action.payload.message || "Profile updated successfully";
+      })
+
+      .addCase(updateProfile.rejected, (state, action) => {
+        state.loading = false;
+        state.error = action.payload;
+      })
+
+      // ==================================================
+      // CHANGE PASSWORD
+      // ==================================================
+
+      .addCase(changePassword.pending, (state) => {
+        state.loading = true;
+        state.error = null;
+      })
+
+      .addCase(changePassword.fulfilled, (state, action) => {
+        state.loading = false;
+        state.successMessage =
+          action.payload.message || "Password changed successfully";
+      })
+
+      .addCase(changePassword.rejected, (state, action) => {
         state.loading = false;
         state.error = action.payload;
       });

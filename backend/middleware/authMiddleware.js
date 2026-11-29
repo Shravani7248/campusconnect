@@ -27,6 +27,13 @@ export const protect = async (req, res, next) => {
         });
       }
 
+      if (user.isActive === false) {
+        return res.status(403).json({
+          success: false,
+          message: "Account is inactive. Please contact an administrator.",
+        });
+      }
+
       if (user.isVerified !== true) {
         return res.status(403).json({
           success: false,
