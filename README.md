@@ -1,3 +1,4 @@
+
 # CampusConnect — Smart Campus Management Platform
 
 CampusConnect is a full-stack MERN (MongoDB, Express.js, React, Node.js) web application for smart campus management, academic administration, placements, events, notifications, and role-based analytics.
